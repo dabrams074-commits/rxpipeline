@@ -179,13 +179,42 @@ export async function manageSubscription() {
       return;
     }
     // No Stripe customer on file means this user never subscribed (access
-    // is free for everyone) — send them to the subscribe flow instead of
-    // showing a confusing "billing portal" error.
-    if (res.status === 404) { return showPaywall(); }
+    // is free for everyone) — there's no subscription to manage, so offer
+    // to delete the account instead of showing a "billing portal" error.
+    if (res.status === 404) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Manage or Cancel Subscription'; }
+      return offerAccountDeletion();
+    }
     throw new Error(error || 'Could not open billing portal');
   } catch (e) {
     alert('Could not open billing portal: ' + e.message);
     if (btn) { btn.disabled = false; btn.textContent = 'Manage or Cancel Subscription'; }
+  }
+}
+
+function offerAccountDeletion() {
+  const ok = confirm("You don't have an active subscription, so there's nothing to manage. Would you like to delete your account instead? This cannot be undone.");
+  if (ok) deleteAccount();
+}
+
+export async function deleteAccount() {
+  if (!_currentUser) return;
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session) return;
+
+  try {
+    const res = await fetch('/.netlify/functions/delete-account', {
+      method:  'POST',
+      headers: { Authorization: `Bearer ${session.access_token}` },
+    });
+    if (!res.ok) {
+      const { error } = await res.json().catch(() => ({}));
+      throw new Error(error || 'Could not delete account');
+    }
+    await supabase.auth.signOut();
+    window.location.reload();
+  } catch (e) {
+    alert('Could not delete account: ' + e.message);
   }
 }
 
