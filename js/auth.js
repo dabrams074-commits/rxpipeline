@@ -176,9 +176,13 @@ export async function manageSubscription() {
     const { url, error } = await res.json();
     if (url) {
       window.location.href = url;
-    } else {
-      throw new Error(error || 'Could not open billing portal');
+      return;
     }
+    // No Stripe customer on file means this user never subscribed (access
+    // is free for everyone) — send them to the subscribe flow instead of
+    // showing a confusing "billing portal" error.
+    if (res.status === 404) { return showPaywall(); }
+    throw new Error(error || 'Could not open billing portal');
   } catch (e) {
     alert('Could not open billing portal: ' + e.message);
     if (btn) { btn.disabled = false; btn.textContent = 'Manage or Cancel Subscription'; }
