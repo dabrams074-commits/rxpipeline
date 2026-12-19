@@ -205,7 +205,7 @@ export async function fetchAllCompanyJobs(){
         if (q.company.ats === 'Workday') {
           const LIMIT = 20;
           const res = await fetch('/.netlify/functions/wd', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ subdomain: q.company.subdomain, wdNum: q.company.wdNum, tenant: q.company.tenant, cxsId: q.company.cxsId || null, limit: LIMIT, offset: q.offset, searchText:'', appliedFacets: {} }) });
-          if(!res.ok) { const eb = await res.json().catch(()=>({})); throw new Error(`HTTP ${res.status} ${eb.detail||eb.error||''}`.trim().slice(0,140)); }
+          if(!res.ok) { throw new Error(res.status===429 ? 'Rate limited by Workday (429)' : `HTTP ${res.status}`); }
           const data = await res.json();
           if(!data.jobPostings) throw new Error('No jobPostings (blocked or throttled)');
 
@@ -293,9 +293,12 @@ export async function fetchAllCompanyJobs(){
 
       } catch(e) {
         q.fails = (q.fails||0) + 1;
-        if (q.fails <= 4) {
-          console.warn(`Retry ${q.fails}/4 for ${q.company.name} (offset ${q.offset}):`, e.message);
-          await delay(800 * q.fails * q.fails);
+        const limited = /429/.test(String(e.message));
+        const maxTries = limited ? 8 : 4;
+        if (q.fails <= maxTries) {
+          console.warn(`Retry ${q.fails}/${maxTries} for ${q.company.name} (offset ${q.offset}):`, e.message);
+          if (q.coStatusEl) q.coStatusEl.textContent = `${q.jobCount} / ${q.total||'?'} · waiting (rate limit)…`;
+          await delay(limited ? Math.min(30000, 4000 * q.fails) : 800 * q.fails * q.fails);
           continue;
         }
         console.error(`Failed fetching ${q.company.name}:`, e);
@@ -304,7 +307,7 @@ export async function fetchAllCompanyJobs(){
           if (q.jobCount === 0) q.coCheckEl.classList.add('error');
           else q.coCheckEl.classList.add('done');
         }
-        const text = `${q.jobCount} / ${q.total || '?'} loaded — ${String(e.message||e).slice(0,90)}`;
+        const text = `${q.jobCount} / ${q.total || '?'} loaded — ${String(e.message||e).replace(/<[^>]*>/g,'').slice(0,60)}`;
         q.lastError = String(e.message||e);
         if(q.coStatusEl) q.coStatusEl.textContent = text; 
         const pcEl = document.getElementById('pc-'+q.key);
@@ -312,13 +315,13 @@ export async function fetchAllCompanyJobs(){
         q.done = true;
       }
       
-      await delay(250);
+      await delay(q.company.ats === 'Workday' ? 700 : 250);
     }
   }
 
   // Limit concurrency: Workday throttles when many companies are hit at once
   let nextQ = 0;
-  const POOL = Math.min(3, activeQueues.length);
+  const POOL = Math.min(2, activeQueues.length);
   await Promise.all(Array.from({ length: POOL }, async () => {
     while (nextQ < activeQueues.length) {
       const qi = nextQ++;
