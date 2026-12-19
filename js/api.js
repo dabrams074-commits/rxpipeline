@@ -315,7 +315,15 @@ export async function fetchAllCompanyJobs(){
     }
   }
 
-  await Promise.all(activeQueues.map((q, index) => fetchQueue(q, index)));
+  // Limit concurrency: Workday throttles when many companies are hit at once
+  let nextQ = 0;
+  const POOL = Math.min(3, activeQueues.length);
+  await Promise.all(Array.from({ length: POOL }, async () => {
+    while (nextQ < activeQueues.length) {
+      const qi = nextQ++;
+      await fetchQueue(activeQueues[qi], 0);
+    }
+  }));
 
   clearInterval(liveRefresh);
 
