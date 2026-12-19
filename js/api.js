@@ -200,7 +200,7 @@ export async function fetchAllCompanyJobs(){
     await delay(index * 200);
     let pages = 0;
     while(!q.done) {
-      if (++pages > 150) { q.done = true; break; }
+      if (++pages > 400) { q.done = true; break; }
       try {
         if (q.company.ats === 'Workday') {
           const LIMIT = 20;
@@ -266,8 +266,17 @@ export async function fetchAllCompanyJobs(){
             const data = await res.json();
             jobs = (data||[]).map(j=>stamp({ id: j.id||String(Math.random()), company: q.company.name, title: j.text||'', dept: j.categories?.team||'', location: j.categories?.location||'', posted: j.createdAt ? new Date(j.createdAt).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}) : '', url: j.hostedUrl||`https://jobs.lever.co/${q.company.tenant}` }));
           } else if (q.company.ats === 'Workable') {
-            const res = await fetch(`/api/workable/${q.company.tenant}`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ query: '' }) }); if(!res.ok) throw new Error(`HTTP ${res.status}`);
-            const data = await res.json();
+            let wkResults = [], wkToken = null;
+            for (let wp = 0; wp < 60; wp++) {
+              const wb = { query: '' }; if (wkToken) wb.token = wkToken;
+              const res = await fetch(`/api/workable/${q.company.tenant}`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(wb) }); if(!res.ok) throw new Error(`HTTP ${res.status}`);
+              const wd = await res.json();
+              wkResults = wkResults.concat(wd.results||[]);
+              wkToken = wd.nextPage;
+              if (!wkToken || !(wd.results||[]).length) break;
+              await delay(200);
+            }
+            const data = { results: wkResults };
             jobs = (data.results||[]).map(j=>stamp({ id: j.shortcode||String(Math.random()), company: q.company.name, title: j.title||'', dept: j.department||'', location: [j.city, j.state, j.country].filter(Boolean).join(', '), posted: j.published_on ? new Date(j.published_on).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}) : '', url: `https://apply.workable.com/${q.company.tenant}/j/${j.shortcode}/` }));
           }
           all_jobs = all_jobs.concat(jobs);
@@ -276,12 +285,19 @@ export async function fetchAllCompanyJobs(){
           q.done = true;
         }
 
+        q.fails = 0;
         if (q.done) {
           if(q.coCheckEl) { q.coCheckEl.classList.remove('loading'); q.coCheckEl.classList.add('done'); }
           if(q.coStatusEl) q.coStatusEl.textContent = `${q.jobCount} / ${q.total || q.jobCount} loaded`;
         }
 
       } catch(e) {
+        q.fails = (q.fails||0) + 1;
+        if (q.fails <= 4) {
+          console.warn(`Retry ${q.fails}/4 for ${q.company.name} (offset ${q.offset}):`, e.message);
+          await delay(800 * q.fails * q.fails);
+          continue;
+        }
         console.error(`Failed fetching ${q.company.name}:`, e);
         if(q.coCheckEl) { 
           q.coCheckEl.classList.remove('loading'); 

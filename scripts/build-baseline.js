@@ -9,7 +9,7 @@ const path = require('path');
 
 const DELAY_MS  = 300;   // polite delay between companies
 const LIMIT     = 20;    // Workday page size
-const MAX_PAGES = 150;   // safety cap per company
+const MAX_PAGES = 400;   // safety cap per company
 const OUT_FILE  = path.join(__dirname, '..', 'public', 'jobs-baseline.json');
 const META_FILE = path.join(__dirname, '..', 'public', 'jobs-baseline-meta.json');
 
@@ -119,7 +119,7 @@ function normalizeWorkday(j, c) {
 // ── Fetchers ──────────────────────────────────────────────────────────────────
 async function fetchWorkday(c) {
   const jobs = [];
-  let offset = 0, total = null, pages = 0;
+  let offset = 0, total = null, pages = 0, fails = 0;
   const cxsId = c.cxsId || c.subdomain;
   const apiUrl = `https://${c.subdomain}.wd${c.wdNum}.myworkdayjobs.com/wday/cxs/${cxsId}/${c.tenant}/jobs`;
   while (pages++ < MAX_PAGES) {
@@ -135,15 +135,22 @@ async function fetchWorkday(c) {
         },
         body: JSON.stringify({ limit: LIMIT, offset, searchText: '', appliedFacets: {} })
       });
-      if (!res.ok) { console.warn(`  [${c.name}] HTTP ${res.status} at offset ${offset}`); break; }
+      if (!res.ok) { throw new Error(`HTTP ${res.status} at offset ${offset}`); }
       const data = await res.json();
-      if (!data.jobPostings) break;
+      if (!data.jobPostings) throw new Error('No jobPostings at offset ' + offset);
+      fails = 0;
       if (total === null) total = data.total || data.jobPostings.length;
       jobs.push(...data.jobPostings.map(j => normalizeWorkday(j, c)));
       offset += LIMIT;
       process.stdout.write(`\r  [${c.name}] ${jobs.length}/${total}   `);
       if (data.jobPostings.length < LIMIT || offset >= total) break;
-    } catch (e) { console.warn(`  [${c.name}] Error: ${e.message}`); break; }
+    } catch (e) {
+      fails++;
+      console.warn(`  [${c.name}] Error (try ${fails}/4): ${e.message}`);
+      if (fails >= 4) break;
+      await delay(1000 * fails * fails);
+      continue;
+    }
     await delay(DELAY_MS);
   }
   console.log(`\r  [${c.name}] ✓ ${jobs.length} jobs`);
@@ -190,13 +197,23 @@ async function fetchLever(c) {
 
 async function fetchWorkable(c) {
   try {
-    const res = await fetch(`https://apply.workable.com/api/v3/accounts/${c.tenant}/jobs`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: '', location: [], department: [], worktype: [], remote: [] })
-    });
-    if (!res.ok) { console.warn(`  [${c.name}] HTTP ${res.status}`); return []; }
-    const data = await res.json();
+    let all = [], token = null;
+    for (let wp = 0; wp < 60; wp++) {
+      const body = { query: '', location: [], department: [], worktype: [], remote: [] };
+      if (token) body.token = token;
+      const res = await fetch(`https://apply.workable.com/api/v3/accounts/${c.tenant}/jobs`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      if (!res.ok) { console.warn(`  [${c.name}] HTTP ${res.status}`); break; }
+      const pg = await res.json();
+      all = all.concat(pg.results || []);
+      token = pg.nextPage;
+      if (!token || !(pg.results || []).length) break;
+      await delay(DELAY_MS);
+    }
+    const data = { results: all };
     const jobs = (data.results || []).map(j => ({
       id: j.shortcode || String(Math.random()),
       company: c.name,
