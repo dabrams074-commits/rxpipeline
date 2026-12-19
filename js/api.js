@@ -205,9 +205,9 @@ export async function fetchAllCompanyJobs(){
         if (q.company.ats === 'Workday') {
           const LIMIT = 20;
           const res = await fetch('/.netlify/functions/wd', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ subdomain: q.company.subdomain, wdNum: q.company.wdNum, tenant: q.company.tenant, cxsId: q.company.cxsId || null, limit: LIMIT, offset: q.offset, searchText:'', appliedFacets: {} }) });
-          if(!res.ok) throw new Error(`HTTP ${res.status}`);
+          if(!res.ok) { const eb = await res.json().catch(()=>({})); throw new Error(`HTTP ${res.status} ${eb.detail||eb.error||''}`.trim().slice(0,140)); }
           const data = await res.json();
-          if(!data.jobPostings) throw new Error('No jobPostings');
+          if(!data.jobPostings) throw new Error('No jobPostings (blocked or throttled)');
 
           if(q.total === null) {
             q.total = data.total || data.jobPostings.length;
@@ -304,7 +304,8 @@ export async function fetchAllCompanyJobs(){
           if (q.jobCount === 0) q.coCheckEl.classList.add('error');
           else q.coCheckEl.classList.add('done');
         }
-        const text = `${q.jobCount} / ${q.total || '?'} loaded`;
+        const text = `${q.jobCount} / ${q.total || '?'} loaded — ${String(e.message||e).slice(0,90)}`;
+        q.lastError = String(e.message||e);
         if(q.coStatusEl) q.coStatusEl.textContent = text; 
         const pcEl = document.getElementById('pc-'+q.key);
         if(pcEl) pcEl.textContent = text;
