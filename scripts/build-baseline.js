@@ -124,6 +124,7 @@ async function fetchWorkday(c) {
   const cxsId = c.cxsId || c.subdomain;
   const apiUrl = `https://${c.subdomain}.wd${c.wdNum}.myworkdayjobs.com/wday/cxs/${cxsId}/${c.tenant}/jobs`;
   while (pages++ < MAX_PAGES) {
+    if (global.__outOfTime && global.__outOfTime()) break;
     try {
       const res = await fetch(apiUrl, {
         method: 'POST',
@@ -262,8 +263,11 @@ async function fetchSmartRecruiters(c) {
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 (async () => {
+  const START = Date.now();
+  const BUDGET_MS = 5 * 3600 * 1000 + 15 * 60 * 1000;   // stop fetching after 5h15m so we always save
+  const timeLeft = () => BUDGET_MS - (Date.now() - START);
+  global.__outOfTime = () => timeLeft() <= 0;
   console.log(`\n🔄 Building jobs-baseline.json — ${new Date().toISOString()}\n`);
-  const allJobs = [];
 
   // Previous baseline: used to keep the most complete list when Workday rate-limits a run
   let prevJobs = [];
@@ -271,7 +275,15 @@ async function fetchSmartRecruiters(c) {
   const prevByCompany = {};
   prevJobs.forEach(j => { (prevByCompany[j.company] = prevByCompany[j.company] || []).push(j); });
 
-  for (const c of COMPANIES) {
+  // Put the companies we have the least data for first, so they get the freshest IP/time window
+  const order = [...COMPANIES].sort((a, b) => {
+    const wa = a.ats === 'Workday' ? 0 : 1, wb = b.ats === 'Workday' ? 0 : 1;
+    if (wa !== wb) return wb - wa;                       // non-Workday (fast, never limited) first
+    return (prevByCompany[a.name] || []).length - (prevByCompany[b.name] || []).length;
+  });
+
+  const results = {};   // company name -> jobs (merged)
+  async function processCompany(c) {
     try {
       let jobs = [];
       if      (c.ats === 'Workday')        jobs = await fetchWorkday(c);
@@ -279,21 +291,34 @@ async function fetchSmartRecruiters(c) {
       else if (c.ats === 'Lever')          jobs = await fetchLever(c);
       else if (c.ats === 'Workable')       jobs = await fetchWorkable(c);
       else if (c.ats === 'SmartRecruiters') jobs = await fetchSmartRecruiters(c);
-      else { console.log(`  [${c.name}] Skipping — ${c.ats} not supported`); continue; }
+      else { console.log(`  [${c.name}] Skipping — ${c.ats} not supported`); return; }
       if (c.ats === 'Workday' && !c._complete) {
-        // Incomplete (rate-limited) run: merge with what we already had so the list only grows
         const have = new Set(jobs.map(j => j.url));
         const kept = (prevByCompany[c.name] || []).filter(j => j.url && !have.has(j.url));
         console.log(`  [${c.name}] partial ${jobs.length}/${c._total ?? '?'} — keeping ${kept.length} jobs from previous baseline`);
         jobs = jobs.concat(kept);
       }
-      allJobs.push(...jobs);
+      results[c.name] = jobs;
+      prevByCompany[c.name] = jobs;   // so a second pass builds on this
     } catch (e) {
       console.error(`  [${c.name}] Fatal: ${e.message}`);
-      allJobs.push(...(prevByCompany[c.name] || []));
+      results[c.name] = results[c.name] || prevByCompany[c.name] || [];
     }
     await delay(DELAY_MS);
   }
+
+  for (const c of order) {
+    if (timeLeft() <= 0) { console.log(`  [${c.name}] time budget used — keeping previous data`); results[c.name] = prevByCompany[c.name] || []; continue; }
+    await processCompany(c);
+  }
+  // Second pass: retry still-incomplete Workday companies while time remains (rate limits fade with time)
+  for (let pass = 2; pass <= 3 && timeLeft() > 20 * 60 * 1000; pass++) {
+    const todo = order.filter(c => c.ats === 'Workday' && c._complete === false);
+    if (!todo.length) break;
+    console.log(`\n↻ Pass ${pass}: retrying ${todo.length} incomplete companies (${Math.round(timeLeft()/60000)} min left)`);
+    for (const c of todo) { if (timeLeft() <= 0) break; await processCompany(c); }
+  }
+  const allJobs = COMPANIES.flatMap(c => results[c.name] || []);
 
   console.log(`\n✓ Total: ${allJobs.length} jobs`);
 
