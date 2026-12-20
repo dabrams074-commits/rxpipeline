@@ -8,6 +8,17 @@ const TESTS = [
   { org: 'Regeneron', max: 1000 },
 ];
 (async () => {
+  // Look up the actor's real input field names (so we don't guess the limit parameter)
+  try {
+    const r = await fetch(`https://api.apify.com/v2/acts/${ACTOR}`, { headers: { Authorization: `Bearer ${TOKEN}` } });
+    const a = (await r.json()).data || {};
+    const tag = a.taggedBuilds && (a.taggedBuilds.latest || {}).buildId;
+    const br = await fetch(`https://api.apify.com/v2/actor-builds/${tag}`, { headers: { Authorization: `Bearer ${TOKEN}` } });
+    const b = (await br.json()).data || {};
+    const props = (b.actorDefinition && b.actorDefinition.input && b.actorDefinition.input.properties) || {};
+    console.log('INPUT FIELDS:', Object.keys(props).join(', '));
+    for (const k of Object.keys(props)) if (/max|limit|count|items|jobs/i.test(k)) console.log(' ', k, JSON.stringify({ type: props[k].type, default: props[k].default, minimum: props[k].minimum, maximum: props[k].maximum, title: props[k].title }));
+  } catch (e) { console.log('schema lookup failed:', e.message); }
   for (const t of TESTS) {
     console.log(`\n=== ${t.org} (maxJobs ${t.max}) ===`);
     const url = `https://api.apify.com/v2/acts/${ACTOR}/run-sync-get-dataset-items?timeout=280&memory=512`;
