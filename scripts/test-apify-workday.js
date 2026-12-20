@@ -14,7 +14,7 @@ const TESTS = [
     const t0 = Date.now();
     let res;
     try {
-      res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ organizationSearch: t.org, maxJobs: t.max }) });
+      res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ organizationSearch: [t.org], maxJobs: t.max }) });
     } catch (e) { console.log('request error:', e.message); continue; }
     const txt = await res.text();
     if (!res.ok) { console.log(`HTTP ${res.status}:`, txt.slice(0, 400)); continue; }
