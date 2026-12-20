@@ -1,0 +1,15 @@
+name: Test Apify Workday
+on:
+  push:
+    branches: [test/apify-workday]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - run: node scripts/test-apify-workday.js
+        env:
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
