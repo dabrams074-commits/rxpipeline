@@ -283,6 +283,7 @@ async function fetchSmartRecruiters(c) {
   });
 
   const results = {};   // company name -> jobs (merged)
+  const freshCount = {};  // company name -> jobs actually fetched live this run
   async function processCompany(c) {
     try {
       let jobs = [];
@@ -292,6 +293,7 @@ async function fetchSmartRecruiters(c) {
       else if (c.ats === 'Workable')       jobs = await fetchWorkable(c);
       else if (c.ats === 'SmartRecruiters') jobs = await fetchSmartRecruiters(c);
       else { console.log(`  [${c.name}] Skipping — ${c.ats} not supported`); return; }
+      freshCount[c.name] = jobs.length;   // jobs fetched live this run (before merging with older data)
       if (c.ats === 'Workday' && !c._complete) {
         const have = new Set(jobs.map(j => j.url));
         const kept = (prevByCompany[c.name] || []).filter(j => j.url && !have.has(j.url));
@@ -334,6 +336,20 @@ async function fetchSmartRecruiters(c) {
   fs.writeFileSync(OUT_FILE, JSON.stringify(deduped, null, 2), 'utf8');
   console.log(`✓ Written to ${OUT_FILE}`);
 
-  fs.writeFileSync(META_FILE, JSON.stringify({ generatedAt: new Date().toISOString() }), 'utf8');
+  // Per-company retrieval date: today if we fetched live data this run, otherwise keep the earlier date
+  let prevMeta = {}; try { prevMeta = JSON.parse(fs.readFileSync(META_FILE, 'utf8')); } catch (e) {}
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const companiesMeta = {};
+  for (const c of COMPANIES) {
+    const had = (results[c.name] || []).length > 0;
+    if (!had) continue;
+    const prev = (prevMeta.companies || {})[c.name];
+    const fresh = freshCount[c.name] > 0;
+    companiesMeta[c.name] = {
+      retrievedAt: fresh ? todayStr : ((prev && prev.retrievedAt) || (prevMeta.generatedAt || '').slice(0, 10) || todayStr),
+      ...(c.ats === 'Workday' && c._complete === false ? { partial: true } : {})
+    };
+  }
+  fs.writeFileSync(META_FILE, JSON.stringify({ generatedAt: new Date().toISOString(), companies: companiesMeta }), 'utf8');
   console.log(`✓ Written to ${META_FILE}\n`);
 })();

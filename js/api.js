@@ -17,6 +17,39 @@ export function sanitizeData(array) {
   });
 }
 
+// Per-company data retrieval dates (shown next to each company in the breakdown)
+export let companyDates = {};      // company -> ISO date
+let _defaultDataDate = null;       // fallback: when the nightly baseline was generated
+let _partialCompanies = {};        // company -> true if the nightly fetch only got part of its list
+
+// Merge the one-time Apify pull: for each company, use whichever source has MORE jobs
+function mergeApify(base, apify, meta) {
+  companyDates = {}; _partialCompanies = {};
+  if (meta && meta.companies) for (const [n, c] of Object.entries(meta.companies)) {
+    if (c.retrievedAt) companyDates[n] = c.retrievedAt;
+    if (c.partial) _partialCompanies[n] = true;
+  }
+  if (!apify || !Array.isArray(apify.jobs) || !apify.jobs.length) return base;
+  const baseCounts = {}; base.forEach(j => { baseCounts[j.company] = (baseCounts[j.company] || 0) + 1; });
+  const by = {}; sanitizeData(apify.jobs).forEach(j => { (by[j.company] = by[j.company] || []).push(j); });
+  const replace = [];
+  for (const [name, list] of Object.entries(by)) {
+    if (list.length > (baseCounts[name] || 0)) {
+      replace.push(name);
+      companyDates[name] = (apify.companies && apify.companies[name] && apify.companies[name].retrievedAt) || apify.pulledAt;
+      delete _partialCompanies[name];
+    }
+  }
+  if (!replace.length) return base;
+  const drop = new Set(replace);
+  return base.filter(j => !drop.has(j.company)).concat(...replace.map(n => by[n]));
+}
+
+function _fmtDate(iso) {
+  const d = iso ? new Date(iso.length === 10 ? iso + 'T12:00:00' : iso) : null;
+  return d && !isNaN(d) ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
+}
+
 export const delay = ms => new Promise(res => setTimeout(res, ms));
 
 // Parse location from Workday URL path slug.
@@ -387,6 +420,10 @@ export async function forceRefreshBaseline() {
     if (res.ok) {
       let data = await res.json();
       data = sanitizeData(data);
+      try {
+        const [ar, mr] = await Promise.all([fetch('./jobs-apify.json'), fetch('./jobs-baseline-meta.json')]);
+        data = mergeApify(data, ar.ok ? await ar.json() : null, mr.ok ? await mr.json() : null);
+      } catch (e) { /* optional */ }
       all_jobs = data;
       await saveCachedJobs(data);
       buildFilters();
@@ -420,13 +457,16 @@ export async function initCachedLibrary() {
   // Always fetch the baseline — use whichever is larger (baseline is authoritative daily build)
   let baselineDate = null;
   let baselineJobs = null;
+  let baselineMeta = null;
+  let apifyData = null;
   try {
     const metaRes = await fetch('./jobs-baseline-meta.json');
     if (metaRes.ok) {
-      const meta = await metaRes.json();
-      baselineDate = meta.generatedAt || null;
+      baselineMeta = await metaRes.json();
+      baselineDate = baselineMeta.generatedAt || null;
     }
   } catch (e) { /* silent */ }
+  _defaultDataDate = baselineDate;
 
   try {
     const dataRes = await fetch('./jobs-baseline.json');
@@ -434,6 +474,12 @@ export async function initCachedLibrary() {
       baselineJobs = sanitizeData(await dataRes.json());
     }
   } catch (e) { console.error('Baseline load failed:', e); }
+
+  try {
+    const ar = await fetch('./jobs-apify.json');
+    if (ar.ok) apifyData = await ar.json();
+  } catch (e) { /* optional file */ }
+  if (baselineJobs) baselineJobs = mergeApify(baselineJobs, apifyData, baselineMeta);
 
   // Prefer whichever source has more jobs (baseline is updated daily and is authoritative)
   let jobs;
@@ -517,7 +563,7 @@ export async function playBaselineAnimation(baselineDate) {
       <div class="progress-list" id="progress-list" style="display:flex;flex-direction:column;gap:6px;padding:4px 16px 14px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius)">
         ${schedule.map(({ name, count, key }) => `
           <div class="progress-item" id="pi-${key}" style="opacity:0">
-            <div class="progress-label">${name}</div>
+            <div class="progress-label">${name}${(() => { const d = _fmtDate(companyDates[name] || _defaultDataDate); const pt = _partialCompanies[name] ? ' · partial' : ''; return d ? `<div style="font-size:0.6rem;color:var(--muted);font-weight:400;line-height:1.2">${d}${pt}</div>` : ''; })()}</div>
             <div class="progress-bar-wrap"><div class="progress-bar-fill" id="pb-${key}" style="width:0%;transition:none"></div></div>
             <div class="progress-count" id="pc-${key}">0 / ${count.toLocaleString()}</div>
           </div>`).join('')}
