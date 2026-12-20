@@ -492,7 +492,7 @@ export async function initCachedLibrary() {
 
   if (!jobs || jobs.length === 0) {
     const statusEl = document.getElementById('fetch-status');
-    if (statusEl) { statusEl.className = 'fetch-status error'; statusEl.textContent = '✗ Could not load jobs. Try Refresh Live Jobs.'; }
+    if (statusEl) { statusEl.className = 'fetch-status error'; statusEl.textContent = '✗ Could not load jobs. Please reload the page.'; }
     return;
   }
 
@@ -608,7 +608,7 @@ export async function playBaselineAnimation(baselineDate) {
     : new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
   if (statusEl) {
     statusEl.className = 'fetch-status success';
-    statusEl.innerHTML = `✓ ${total.toLocaleString()} roles loaded &nbsp;·&nbsp; <span style="color:var(--muted);font-size:0.8em">Cached ${displayDate} &nbsp;·&nbsp; Select companies &amp; click <strong>Refresh Live Jobs</strong> for real-time listings</span>`;
+    statusEl.innerHTML = `✓ ${total.toLocaleString()} roles loaded &nbsp;·&nbsp; <span style="color:var(--muted);font-size:0.8em">Cached ${displayDate}</span>`;
   }
   const sbRoles = document.getElementById('sb-roles');
   if (sbRoles) sbRoles.textContent = total;
