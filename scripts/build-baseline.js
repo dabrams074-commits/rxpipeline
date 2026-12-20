@@ -7,7 +7,8 @@
 const fs   = require('fs');
 const path = require('path');
 
-const DELAY_MS  = 300;   // polite delay between companies
+const DELAY_MS  = 300;
+const WD_PAGE_DELAY_MS = 2500; // slow pacing between Workday pages to avoid 429s   // polite delay between companies
 const LIMIT     = 20;    // Workday page size
 const MAX_PAGES = 400;   // safety cap per company
 const OUT_FILE  = path.join(__dirname, '..', 'public', 'jobs-baseline.json');
@@ -147,12 +148,15 @@ async function fetchWorkday(c) {
     } catch (e) {
       fails++;
       console.warn(`  [${c.name}] Error (try ${fails}/4): ${e.message}`);
-      if (fails >= 4) break;
-      await delay(1000 * fails * fails);
+      const limited = /429/.test(String(e.message));
+      if (fails >= (limited ? 6 : 4)) break;
+      await delay(limited ? 20000 * fails : 1000 * fails * fails);
       continue;
     }
-    await delay(DELAY_MS);
+    await delay(WD_PAGE_DELAY_MS);
   }
+  c._complete = total !== null && jobs.length >= total;
+  c._total = total;
   console.log(`\r  [${c.name}] ✓ ${jobs.length} jobs`);
   return jobs;
 }
@@ -261,6 +265,12 @@ async function fetchSmartRecruiters(c) {
   console.log(`\n🔄 Building jobs-baseline.json — ${new Date().toISOString()}\n`);
   const allJobs = [];
 
+  // Previous baseline: used to keep the most complete list when Workday rate-limits a run
+  let prevJobs = [];
+  try { prevJobs = JSON.parse(fs.readFileSync(OUT_FILE, 'utf8')); } catch (e) {}
+  const prevByCompany = {};
+  prevJobs.forEach(j => { (prevByCompany[j.company] = prevByCompany[j.company] || []).push(j); });
+
   for (const c of COMPANIES) {
     try {
       let jobs = [];
@@ -270,9 +280,17 @@ async function fetchSmartRecruiters(c) {
       else if (c.ats === 'Workable')       jobs = await fetchWorkable(c);
       else if (c.ats === 'SmartRecruiters') jobs = await fetchSmartRecruiters(c);
       else { console.log(`  [${c.name}] Skipping — ${c.ats} not supported`); continue; }
+      if (c.ats === 'Workday' && !c._complete) {
+        // Incomplete (rate-limited) run: merge with what we already had so the list only grows
+        const have = new Set(jobs.map(j => j.url));
+        const kept = (prevByCompany[c.name] || []).filter(j => j.url && !have.has(j.url));
+        console.log(`  [${c.name}] partial ${jobs.length}/${c._total ?? '?'} — keeping ${kept.length} jobs from previous baseline`);
+        jobs = jobs.concat(kept);
+      }
       allJobs.push(...jobs);
     } catch (e) {
       console.error(`  [${c.name}] Fatal: ${e.message}`);
+      allJobs.push(...(prevByCompany[c.name] || []));
     }
     await delay(DELAY_MS);
   }
