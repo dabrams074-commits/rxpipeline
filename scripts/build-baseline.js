@@ -8,6 +8,7 @@ const fs   = require('fs');
 const path = require('path');
 
 const DELAY_MS  = 300;
+const STALE_DAYS = 14;  // partial companies: drop jobs not seen live for this many days
 const WD_PAGE_DELAY_MS = 2500; // slow pacing between Workday pages to avoid 429s   // polite delay between companies
 const LIMIT     = 20;    // Workday page size
 const MAX_PAGES = 400;   // safety cap per company
@@ -292,10 +293,20 @@ async function fetchSmartRecruiters(c) {
       else if (c.ats === 'Workable')       jobs = await fetchWorkable(c);
       else if (c.ats === 'SmartRecruiters') jobs = await fetchSmartRecruiters(c);
       else { console.log(`  [${c.name}] Skipping — ${c.ats} not supported`); return; }
+      const today = new Date().toISOString().slice(0, 10);
+      jobs.forEach(j => { j.lastSeen = today; });            // seen live in this run
       if (c.ats === 'Workday' && !c._complete) {
         const have = new Set(jobs.map(j => j.url));
-        const kept = (prevByCompany[c.name] || []).filter(j => j.url && !have.has(j.url));
-        console.log(`  [${c.name}] partial ${jobs.length}/${c._total ?? '?'} — keeping ${kept.length} jobs from previous baseline`);
+        const cutoff = Date.now() - STALE_DAYS * 86400000;
+        let expired = 0;
+        const kept = (prevByCompany[c.name] || []).filter(j => {
+          if (!j.url || have.has(j.url)) return false;
+          const seen = Date.parse(j.lastSeen || today);        // old entries without a date get a fresh grace period
+          if (seen < cutoff) { expired++; return false; }      // not seen for STALE_DAYS → treat as closed
+          j.lastSeen = j.lastSeen || today;
+          return true;
+        });
+        console.log(`  [${c.name}] partial ${jobs.length}/${c._total ?? '?'} — keeping ${kept.length} from previous baseline, expired ${expired} unseen for ${STALE_DAYS}+ days`);
         jobs = jobs.concat(kept);
       }
       results[c.name] = jobs;
