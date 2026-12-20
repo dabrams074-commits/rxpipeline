@@ -20,12 +20,12 @@ const TESTS = [
     for (const k of Object.keys(props)) if (/max|limit|count|items|jobs/i.test(k)) console.log(' ', k, JSON.stringify({ type: props[k].type, default: props[k].default, minimum: props[k].minimum, maximum: props[k].maximum, title: props[k].title }));
   } catch (e) { console.log('schema lookup failed:', e.message); }
   for (const t of TESTS) {
-    console.log(`\n=== ${t.org} (maxJobs ${t.max}) ===`);
+    console.log(`\n=== ${t.org} (limit ${t.max}) ===`);
     const url = `https://api.apify.com/v2/acts/${ACTOR}/run-sync-get-dataset-items?timeout=280&memory=512`;
     const t0 = Date.now();
     let res;
     try {
-      res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ organizationSearch: [t.org], maxJobs: t.max }) });
+      res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ organizationSearch: [t.org], limit: t.max }) });
     } catch (e) { console.log('request error:', e.message); continue; }
     const txt = await res.text();
     if (!res.ok) { console.log(`HTTP ${res.status}:`, txt.slice(0, 400)); continue; }
